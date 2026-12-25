@@ -1,0 +1,23 @@
+Sembang pronunciation audio
+
+The Malay and Indonesian clips use synthetic voices from the Massively
+Multilingual Speech (MMS) project by Vineel Pratap and colleagues at Meta AI.
+
+Malay (zlm)
+https://huggingface.co/facebook/mms-tts-zlm
+
+Indonesian (ind)
+https://huggingface.co/facebook/mms-tts-ind
+
+Research paper
+Vineel Pratap et al., Scaling Speech Technology to 1,000+ Languages (2023)
+https://arxiv.org/abs/2305.13516
+
+Both models are licensed under Creative Commons Attribution-NonCommercial
+4.0 International (CC BY-NC 4.0).
+https://creativecommons.org/licenses/by-nc/4.0/
+
+The original models were used locally without modifying their weights.
+The dialogue was synthesized with adjusted pacing, trimmed, leveled and
+encoded as MP3 for noncommercial language practice. Synthetic pronunciations
+can vary from local speech.
