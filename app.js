@@ -1,6 +1,7 @@
-import { scenes, cards, byKey, lines, wordsByKey, spoken, meaning, emptyTrack, localDay, dueKeys, start, advance } from './study.js'
+import { scenes, cards, byKey, lines, wordsByKey, spoken, meaning, localDay, logPractice, dueKeys, start, advance } from './study.js'
 import { icon, flag } from './icons.js'
-import { notify, loadBank, silence, listen, clearRecording, micState, record } from './sound.js'
+import { notify, loadBank, silence, listen, clearRecording, micState, record, downloadRecording } from './sound.js'
+import { storeKey, newProfile, readProfile, makeBackup, parseBackup } from './saves.js'
 import { guide } from './guide.js'
 
 const root = document.querySelector('#app')
@@ -10,15 +11,18 @@ const tracks = {
   ms: { place: 'Singapore', name: 'Malay', title: 'Singapore Malay', picture: 'singapore.webp' },
   id: { place: 'Indonesia', name: 'Indonesian', title: 'Indonesian', picture: 'indonesia.webp' }
 }
-const storeKey = 'sembang.study.1'
-let data = { lang: 'ms', ms: emptyTrack(), id: emptyTrack() }
-let volatile = false
+let data = newProfile()
+let stored, saveError = '', unreadable = false, pendingRestore
 try {
-  const previous = JSON.parse(localStorage.getItem(storeKey))
-  if (previous?.ms?.sessions && previous?.id?.sessions && Object.hasOwn(tracks, previous.lang)) data = previous
-} catch { volatile = true }
+  stored = localStorage.getItem(storeKey)
+  if (stored !== null) data = readProfile(JSON.parse(stored))
+} catch {
+  unreadable = stored !== undefined
+  saveError = stored === undefined ? 'Storage is blocked. Allow site data to save progress.' :
+    'Your previous save could not be read. Restore a backup in Progress. New activity is temporary.'
+}
 let lang = data.lang, track = data[lang]
-let revealed = false, onlySaved = false, query = '', filter = '', installation, offline = false
+let onlySaved = false, query = '', filter = '', installation, offline = false
 let page, id, refreshTimer
 const other = () => lang === 'ms' ? 'id' : 'ms'
 const number = n => String(n).padStart(2, '0')
@@ -26,11 +30,70 @@ const plural = (count, one, more = one + 's') => count + ' ' + (count === 1 ? on
 const replyCount = n => plural(n, 'reply', 'replies')
 const nav = [['today', 'home', 'Today'], ['lessons', 'lesson', 'Lessons'], ['phrases', 'phrases', 'Phrases'], ['progress', 'progress', 'Progress']]
 
-function save() {
-  try { localStorage.setItem(storeKey, JSON.stringify(data)) }
-  catch {
-    volatile = true
-    notify('Storage is full or blocked. Progress will last only for this visit.')
+function save(profile = data) {
+  // Protect damaged data until a deliberate restore. Retry transient write failures.
+  if (unreadable && profile === data) return false
+  try {
+    if (localStorage.getItem(storeKey) !== (stored ?? null)) {
+      saveError = 'Progress changed in another tab. Download a backup before reloading. New activity is temporary.'
+    } else {
+      const savedAt = Date.now()
+      const json = JSON.stringify({ ...profile, savedAt })
+      localStorage.setItem(storeKey, json)
+      stored = json
+      profile.savedAt = savedAt
+      unreadable = false
+      if (saveError) {
+        root.querySelector('[role=alert]')?.remove()
+        notify('Progress saved on this device.')
+      }
+      saveError = ''
+      return true
+    }
+  } catch {
+    saveError = 'Couldn’t save changes. Check device storage or download a backup in Progress.'
+  }
+  // Bookmark taps and audio playback update in place, without a full render.
+  root.querySelector('.saved-state')?.remove()
+  const main = root.querySelector('main')
+  const alert = main.querySelector('[role=alert]') || document.createElement('p')
+  alert.setAttribute('role','alert')
+  alert.textContent = saveError
+  main.prepend(alert)
+  notify(saveError)
+  return false
+}
+
+const dateTime = time => new Date(time).toLocaleString('en-SG', {
+  day:'numeric', month:'short', year:'numeric', hour:'numeric', minute:'2-digit'
+})
+
+function downloadBackup() {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([makeBackup(data)], {type:'application/json'}))
+  link.download = 'Sembang-' + localDay() + '-' + Date.now() + '.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+}
+
+async function previewBackup(file) {
+  if (!file) return
+  try {
+    const { exported, profile } = parseBackup(await file.text())
+    pendingRestore = profile
+    const summary = Object.keys(tracks).map(code => {
+      const saved = profile[code]
+      return `<p><b>${tracks[code].title}</b><br>${plural(Object.keys(saved.days).length,'practice day')} ·
+        ${plural(saved.saved.length,'bookmark')} · ${Object.keys(saved.sessions).length} in progress</p>`
+    }).join('')
+    openSheet('Restore progress?', `<p>Backup from ${dateTime(exported)}</p>${summary}
+      <p>Restoring replaces progress for both languages on this device. Download your current progress first if you want to keep it.</p>
+      <div class="choices"><button class="secondary" data-action="backup">Download current progress</button>
+      <button class="primary" data-action="confirm-restore">Replace with backup</button>
+      <button class="text" data-action="close">Cancel</button></div>`)
+  } catch {
+    pendingRestore = null
+    notify('Invalid Sembang backup. Your progress is unchanged.')
   }
 }
 
@@ -188,6 +251,38 @@ function upcomingText() {
   return 'Next review ' + new Date(date).toLocaleString('en-SG', { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' })
 }
 
+function activity() {
+  const dates = Object.keys(track.activity).sort().reverse()
+  const dayRows = dates.map(day => {
+    const label = new Date(day + 'T12:00:00').toLocaleDateString('en-SG', {
+      day: 'numeric', month: 'short', year: 'numeric'
+    })
+    const rows = Object.entries(track.activity[day]).map(([scene, stats]) => {
+      const counts = []
+      if (stats.guided) counts.push(plural(stats.guided, 'guided step'))
+      if (stats.got || stats.again) counts.push(stats.got + ' got it', stats.again + ' again')
+      if (stats.plays) counts.push(plural(stats.plays, 'audio play'))
+      return `<div class="activity-row"><b>${scenes[scene].title}</b><small>${counts.join(' · ')}</small></div>`
+    }).join('')
+    return `<h3>${label}</h3>${rows}`
+  })
+  return `<section class="panel activity"><h2>Practice history</h2>
+    ${dayRows.length ? dayRows.slice(0,3).join('') : '<p>Your next listening and speaking activities will appear here.</p>'}
+    ${dayRows.length > 3 ? `<details><summary>Earlier practice</summary>${dayRows.slice(3).join('')}</details>` : ''}
+    </section>`
+}
+
+function backupPanel() {
+  const status = saveError ? 'Changes are unsaved' : data.savedAt ? 'Saved on this device' : 'Autosave on this device'
+  return `<section class="panel backups">
+    <div class="row"><h2>${status}</h2>${data.savedAt && !saveError ? '<span class="tick">' + icon('check',18) + '</span>' : ''}</div>
+    ${data.savedAt ? '<p class="fine">Last saved ' + dateTime(data.savedAt) + '</p>' : ''}
+    <p>Keep a copy of both languages before switching phones or clearing site data. Recordings stay separate.</p>
+    <button class="secondary" data-action="backup">${icon('install',19)} Download backup</button>
+    <button class="text" data-action="restore">Restore from file</button>
+    </section>`
+}
+
 function progress() {
   const days = Array.from({length:7}, (_, i) => {
     const day = new Date()
@@ -197,20 +292,22 @@ function progress() {
       ${track.days[localDay(day)] ? icon('check',18) + '<span class="sr">Practised</span>' : day.getDate()}</span></div>`
   })
   return `<h1>Progress</h1><p>${tracks[lang].title} · ${plural(Object.keys(track.days).length,'practice day')}</p>
-    <div class="stats"><div class="panel">
+    <div class="stats"><div><div class="panel">
       <h2>Your last 7 days</h2><div class="week">${days.join('')}</div>
       <div class="metrics">${[[Object.keys(track.finished).length,courses.length,'Conversations practised'],
       [Object.values(track.history).filter(c=>c.level >= 2).length,cards.length,'Replies recalled on a later review']].map(
         ([n,total,label]) => `<div><b>${n}<small> / ${total}</small></b><span>${label}</span></div>`).join('')}</div></div>
+      ${activity()}</div>
     <div><section class="panel"><h2>Speaking review</h2><p>${upcomingText()}</p>
       ${reviewButton() || '<a class="secondary" href="#lessons">Choose a conversation</a>'}
       <details><summary>How reviews work</summary>
         <p>Rate yourself after you speak. A missed reply comes back at the end of the round and again in 10 minutes. After a successful recall, the gap grows from 1 day to 3, 7, 14 and then 30 days. Early repeats won’t extend the gap.</p>
         <p>The numbers reflect your own ratings. Ask a speaker to check your pronunciation.</p>
       </details></section>
+      ${backupPanel()}
       <button class="list-item" data-action="guide">${icon('lesson')}<span class="stretch">Practice guide &amp; research</span>${icon('next')}</button>
       <button class="list-item" data-action="install">${icon('install')}<span class="stretch">Use on your phone<small id="offline">${offlineMessage()}</small></span>${icon('next')}</button>
-      <p class="fine">Progress and bookmarks stay in this browser. Clearing site data will remove them.</p>
+      <p class="fine">Progress stays in this browser. Clearing site data removes it.</p>
     </div></div>`
 }
 
@@ -236,7 +333,8 @@ function micButtons() {
     <button data-action="mic" class="mic ${recording ? 'recording' : ''}" ${waiting ? 'disabled' : ''}>
     ${icon(recording ? 'stop' : 'mic',19)}${waiting ? 'Waiting for mic…' : recording ? 'Stop recording' : recorded ? 'Record again' : 'Record myself'}</button>
     ${recorded ? `<button class="mic" data-action="mine">${icon('play',16)} Listen back</button>` : ''}
-    </div><small>${recorded || recording ? 'Discarded when you leave this exchange.' : 'Optional · stays on this device for this exchange'}</small>`
+    </div>${recorded ? '<button class="text" data-action="download-voice">Download recording</button>' : ''}
+    <small>${recorded || recording ? 'Temporary unless you download it.' : 'Optional · stays on this device for this exchange'}</small>`
 }
 function updateMic() {
   const mic = document.querySelector('#mic')
@@ -244,7 +342,7 @@ function updateMic() {
 }
 
 function practice(session) {
-  const { index, keys, phase, total } = session
+  const { index, keys, phase, total, revealed } = session
   const key = keys[index]
   const { scene, reply, hint } = byKey[key]
   const learn = phase === 'learn'
@@ -256,7 +354,7 @@ function practice(session) {
   const span = keys.length
   const prompt = byEar ? `<div class="prompt"><div class="kicker">Reply in ${tracks[lang].name}</div>
     <h2>What would you say?</h2>
-    <details><summary>Show a hint</summary>${meaning(reply,lang)}</details></div>` :
+    <details ${session.hint ? 'open' : ''}><summary>Show a hint</summary>${meaning(reply,lang)}</details></div>` :
     `<div class="prompt"><div class="kicker">Say in ${tracks[lang].name}</div>
     <h2>${meaning(reply,lang)}</h2></div>`
   return `<div class="round-head">
@@ -276,7 +374,8 @@ function practice(session) {
       <div class="ratings"><button class="secondary" data-action="miss">${icon('repeat',20)} Again</button>
       <button class="primary" data-action="got">${icon('check',20)} Got it</button></div>` :
       '<button class="primary" data-action="reveal">Check my reply</button>'}
-    </div>`
+    </div>
+    ${!saveError && data.savedAt ? '<small class="saved-state">' + icon('check',16) + ' Saved on this device</small>' : ''}`
 }
 
 function resultView(result) {
@@ -301,7 +400,6 @@ function resultView(result) {
 function clearTurn() {
   silence()
   clearRecording()
-  revealed = false
 }
 function draw(scroll = true) {
   clearTimeout(refreshTimer)
@@ -315,7 +413,11 @@ function draw(scroll = true) {
   const focused = page === 'practice' || page === 'result'
   const view = { today, lessons, phrases, progress, practice: () => practice(session), result: () => resultView(result) }
   root.innerHTML = `${focused ? '' : header()}<main class="${page}" tabindex="-1">
-    ${volatile ? '<p role="alert">Storage unavailable. Progress lasts for this visit only.</p>' : ''}${view[page]()}</main>`
+    ${saveError ? '<p role="alert">' + saveError + '</p>' : ''}${view[page]()}</main>`
+  if (page === 'practice') {
+    const transcript = root.querySelector('.cue details')
+    if (transcript && session.transcript) transcript.open = true
+  }
   if (page === 'phrases') root.querySelector('input').value = query
   if (page === 'today' || page === 'progress' || page === 'lessons') {
     const next = Math.min(...Object.values(track.history).map(c => c.due).filter(t => t > Date.now()))
@@ -335,7 +437,16 @@ function go(hash, replace = false) {
 function playCue() {
   const s = track.sessions[id]
   const button = root.querySelector('.cue .circle.audio')
-  if (button) listen(button, lang, s.keys[s.index] + '-cue')
+  if (button && !s.revealed) playLine(button)
+}
+
+async function playLine(button) {
+  const { lang: language, key, speed } = button.dataset
+  const scene = lines.find(line => line.key === key).scene
+  if (await listen(button, language, key, Number(speed))) {
+    logPractice(data[language], scene.id, 'plays')
+    save()
+  }
 }
 function launch(sceneId, action) {
   if (action !== 'start' || !track.sessions[sceneId]) {
@@ -344,6 +455,7 @@ function launch(sceneId, action) {
   }
   if (!track.sessions[sceneId]) return go('today')
   track.last = sceneId
+  data.resume = sceneId
   save()
   go('practice/' + sceneId)
   playCue()
@@ -351,6 +463,8 @@ function launch(sceneId, action) {
 function nextTurn(got) {
   clearTurn()
   const result = advance(track, id, got)
+  if (result) delete data.resume
+  else data.resume = id
   save()
   if (result) return go('result/' + id, true)
   draw()
@@ -371,6 +485,7 @@ document.addEventListener('click', async event => {
     case 'switch':
       lang = data.lang = target
       track = data[lang]
+      delete data.resume
       loadBank(lang)
       save()
       go(page)
@@ -381,15 +496,39 @@ document.addEventListener('click', async event => {
     case 'reveal':
       if (micState().recording) record(updateMic)
       if (micState().waiting) clearRecording()
-      revealed = true
+      track.sessions[id].revealed = true
+      data.resume = id
+      save()
       draw(false)
       root.querySelector('.reply').scrollIntoView({block:'nearest'})
       root.querySelector('.reply .circle.audio').focus({preventScroll:true})
       break
     case 'info': openSheet('Language tip', '<p>'+scenes[id].tip[lang]+'</p>'); break
-    case 'play': listen(button,button.dataset.lang,key,Number(button.dataset.speed)); break
+    case 'play': playLine(button); break
     case 'mine': listen(button); break
     case 'mic': record(updateMic); break
+    case 'download-voice':
+      downloadRecording('Sembang-' + lang + '-' + track.sessions[id].keys[track.sessions[id].index] + '-' + Date.now())
+      break
+    case 'backup': downloadBackup(); break
+    case 'restore': document.querySelector('#restore-file').click(); break
+    case 'confirm-restore':
+      if (!pendingRestore) break
+      if (!save(pendingRestore)) {
+        sheet.close()
+        draw(false)
+        break
+      }
+      data = pendingRestore
+      pendingRestore = null
+      lang = data.lang
+      track = data[lang]
+      loadBank(lang)
+      filter = query = ''
+      onlySaved = false
+      go('progress', true)
+      notify('Progress restored for both languages.')
+      break
     case 'save': {
       const removing = track.saved.includes(key)
       track.saved = removing ? track.saved.filter(k => k !== key) : [...track.saved,key]
@@ -425,6 +564,20 @@ document.addEventListener('click', async event => {
       break
   }
 })
+document.querySelector('#restore-file').addEventListener('change', event => {
+  const file = event.target.files[0]
+  event.target.value = ''
+  previewBackup(file)
+})
+sheet.addEventListener('close', () => { pendingRestore = null })
+root.addEventListener('toggle', event => {
+  const details = event.target
+  if (page !== 'practice' || !details.isConnected || !details.matches('details')) return
+  const field = details.closest('.cue') ? 'transcript' : 'hint'
+  if (!!track.sessions[id][field] === details.open) return
+  track.sessions[id][field] = details.open
+  save()
+}, true)
 root.addEventListener('input', event => {
   if (event.target.type === 'search') {
     query = event.target.value
@@ -448,6 +601,32 @@ window.addEventListener('hashchange', () => {
   if (sheet.open) sheet.close()
   clearTurn()
   draw()
+  const resume = page === 'practice' ? id : undefined
+  if (data.resume !== resume) {
+    data.resume = resume
+    save()
+  }
+})
+window.addEventListener('storage', event => {
+  if (event.key !== storeKey || saveError || event.newValue === stored) return
+  if (event.newValue === null) {
+    saveError = 'Site data was cleared. Download a backup in Progress before reloading.'
+    draw(false)
+    return
+  }
+  try {
+    const incoming = readProfile(JSON.parse(event.newValue))
+    stored = event.newValue
+    data = incoming
+    lang = data.lang
+    track = data[lang]
+    if (sheet.open) sheet.close()
+    clearTurn()
+    draw(false)
+  } catch {
+    saveError = 'Another tab changed your save. Download a backup in Progress before reloading.'
+    draw(false)
+  }
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -459,6 +638,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('beforeinstallprompt', event => { installation = event })
 window.addEventListener('appinstalled', () => { installation = null })
 loadBank(lang)
+if (!location.hash && data.resume) history.replaceState(null, '', '#practice/' + data.resume)
 draw()
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {

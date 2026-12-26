@@ -61,6 +61,7 @@ export async function listen(button, lang, key, speed = 1) {
     player.src = src
     player.playbackRate = speed
     await player.play()
+    return token === request
   } catch {
     if (token !== request) return
     resetButton()
@@ -86,6 +87,16 @@ export function micState() {
   return { supported: !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder),
     recording: !!recorder, waiting, recorded: !!recordingUrl }
 }
+
+export function downloadRecording(name) {
+  if (!recordingUrl) return
+  const link = document.createElement('a')
+  link.href = recordingUrl
+  link.download = name + '.' + recordingExtension
+  link.click()
+}
+
+let recordingExtension
 
 export async function record(update) {
   silence()
@@ -113,8 +124,11 @@ export async function record(update) {
       stream.getTracks().forEach(track => track.stop())
       if (token !== permission) return
       clearTimeout(timeLimit)
-      if (chunks.length) recordingUrl = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType }))
-      else notify('No sound captured. Try a longer reply.')
+      if (chunks.length) {
+        const type = recorder.mimeType || chunks[0].type
+        recordingExtension = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'
+        recordingUrl = URL.createObjectURL(new Blob(chunks, { type }))
+      } else notify('No sound captured. Try a longer reply.')
       recorder = null
       update()
     }

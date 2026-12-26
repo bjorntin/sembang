@@ -14,10 +14,18 @@ export const lines = Object.values(scenes).flatMap(scene => {
 export const wordsByKey = Object.fromEntries(lines.map(line => [line.key, line.words]))
 export const spoken = (words, lang) => words[lang === 'ms' ? 1 : 2]
 export const meaning = (words, lang) => typeof words[0] === 'string' ? words[0] : words[0][lang]
-export const emptyTrack = () => ({ history: {}, sessions: {}, finished: {}, days: {}, saved: [] })
+export const emptyTrack = () => ({ history: {}, sessions: {}, finished: {}, days: {}, saved: [], activity: {} })
 
 export function localDay(date = new Date()) {
   return [date.getFullYear(), date.getMonth()+1, date.getDate()].map(n => String(n).padStart(2,'0')).join('-')
+}
+
+export function logPractice(track, scene, action, now = Date.now()) {
+  const day = localDay(new Date(now))
+  track.days[day] = true
+  const entries = track.activity[day] ??= {}
+  const counts = entries[scene] ??= { plays: 0, guided: 0, got: 0, again: 0 }
+  counts[action]++
 }
 
 export function dueKeys(track, now = Date.now()) {
@@ -44,7 +52,11 @@ export function start(track, id, mode, now = Date.now()) {
 export function advance(track, id, recalled, now = Date.now()) {
   const session = track.sessions[id]
   const key = session.keys[session.index]
-  track.days[localDay(new Date(now))] = true
+  const action = session.phase === 'learn' ? 'guided' : recalled ? 'got' : 'again'
+  logPractice(track, byKey[key].scene.id, action, now)
+  delete session.revealed
+  delete session.transcript
+  delete session.hint
   if (session.phase !== 'learn') {
     const retry = session.index >= session.total
     if (!retry || !recalled) track.history[key] = schedule(track.history[key], recalled, now)
