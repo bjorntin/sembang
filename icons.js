@@ -1,4 +1,6 @@
 const shapes = {
+  cards: '<path d="m6 6-3 1a2 2 0 0 0-1 2l3 11a2 2 0 0 0 2 1l5-1"/><rect x="8" y="3" width="13" height="15" rx="2"/><path d="m12 13 2.5-6 2.5 6m-4-2h3"/>',
+  tiles: '<rect x="2" y="4" width="8" height="6" rx="1.5"/><rect x="13" y="4" width="9" height="6" rx="1.5"/><rect x="2" y="14" width="13" height="6" rx="1.5"/><path d="M18 17h4m-2-2v4"/>',
   home: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
   lesson: '<path d="M12 6C9 4 6 4 2 5v14q6-1.5 10 1 4-2.5 10-1V5c-4-1-7-1-10 1v14"/>',
   phrases: '<path d="M20 13a2 2 0 0 1-2 2h-7l-5 4v-4H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14q2 0 2 2ZM13 18h4l4 3v-3q1-1 1-2v-5M7 9h.1m4 0h.1m4 0h.1"/>',

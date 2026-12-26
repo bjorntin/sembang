@@ -1,4 +1,5 @@
 import { scenes, byKey, wordsByKey, emptyTrack } from './study.js'
+import { validStudy } from './drills.js'
 
 // Keep the original key so an installed copy can be upgraded in place.
 export const storeKey = 'sembang.study.1'
@@ -25,8 +26,8 @@ function validSession(id, session) {
     session[field] === undefined || typeof session[field] === 'boolean')
 }
 
-function validTrack(track) {
-  if (!object(track)) return false
+function validTrack(track, lang) {
+  if (!object(track) || !validStudy(track.wordStudy,lang)) return false
   // Earlier versions retained practice dates without the activity breakdown.
   if (track.activity === undefined) track.activity = {}
   return Array.isArray(track.saved) && track.saved.every(k => typeof k === 'string' && Object.hasOwn(wordsByKey,k)) &&
@@ -37,15 +38,24 @@ function validTrack(track) {
     everyEntry(track.finished, (id, stat) => sceneKey(id) && result(stat)) &&
     (track.reviewResult === undefined || result(track.reviewResult)) &&
     everyEntry(track.activity, (day, entries) => dayKey(day) && everyEntry(entries, (id, counts) =>
-      sceneKey(id) && object(counts) && ['plays','guided','got','again'].every(key => count(counts[key]))))
+      sceneKey(id) && object(counts) && ['plays','guided','got','again'].every(key => count(counts[key])) &&
+      ['wordGot','wordAgain','built','buildAgain'].every(key => counts[key] === undefined || count(counts[key]))))
+}
+
+function validResume(track, key) {
+  if (key === undefined) return true
+  const study = track.wordStudy
+  const topic = study?.topics[study.topic]
+  if (key === 'flash') return !!topic?.deck
+  if (key === 'build') return !!topic?.drafts[topic.current]
+  return typeof key === 'string' && Object.hasOwn(track.sessions,key)
 }
 
 export function readProfile(profile) {
   if (!object(profile) || !['ms','id'].includes(profile.lang) ||
-      !validTrack(profile.ms) || !validTrack(profile.id) ||
+      !validTrack(profile.ms,'ms') || !validTrack(profile.id,'id') ||
       (profile.savedAt !== undefined && !dateValue(profile.savedAt)) ||
-      (profile.resume !== undefined && (typeof profile.resume !== 'string' ||
-      !Object.hasOwn(profile[profile.lang].sessions,profile.resume)))) {
+      !validResume(profile[profile.lang],profile.resume)) {
     throw new Error('Invalid Sembang progress')
   }
   return profile

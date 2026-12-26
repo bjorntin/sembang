@@ -25,7 +25,7 @@ export function logPractice(track, scene, action, now = Date.now()) {
   track.days[day] = true
   const entries = track.activity[day] ??= {}
   const counts = entries[scene] ??= { plays: 0, guided: 0, got: 0, again: 0 }
-  counts[action]++
+  counts[action] = (counts[action] ?? 0) + 1
 }
 
 export function dueKeys(track, now = Date.now()) {

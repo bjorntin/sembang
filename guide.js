@@ -8,6 +8,8 @@ export const guide = `<div class="reading">
     <li><b>Improvise for 2 minutes.</b> Change one detail. Try the conversation with a willing speaker and ask which words sounded unclear.</li>
   </ol>
   <p>Try Say hello, Order lunch and Ask for a repeat first. A useful test is to order something different, understand a follow-up and clarify a detail without reading.</p>
+  <h3>From words to sentences</h3>
+  <p>Open Words and choose a topic. Practise the flashcards or tap Use it beside a word. Build a sentence from the tiles and tap a placed word to remove it. There are extra words in the bank. The exercises check the example and selected alternative word orders. Other natural replies may be possible.</p>
   <h3>Listen for the differences</h3>
   <p>In casual Singapore Malay, <em>nak</em> means “want” and <em>dah</em> means “already”. In Indonesia, listen for <em>mau</em> and <em>sudah</em>. Order <em>teh ais</em> in Singapore or <em>es teh</em> in Indonesia.</p>
   <p>In Singapore, <em>saya</em> can end with a soft “uh” or a clearer “ah”. The two synthetic voices are listening aids. Local accents and levels of formality vary. Use the casual greetings with peers.</p>

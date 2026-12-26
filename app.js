@@ -3,6 +3,8 @@ import { icon, flag } from './icons.js'
 import { notify, loadBank, silence, listen, clearRecording, micState, record, downloadRecording } from './sound.js'
 import { storeKey, newProfile, readProfile, makeBackup, parseBackup } from './saves.js'
 import { guide } from './guide.js'
+import { wordContext, dueWords, beginDeck, rateWord, splitWords, nextSentence, prepareSentence, editSentence, checkSentence } from './drills.js'
+import { wordsHome, flash, builder } from './word-ui.js'
 
 const root = document.querySelector('#app')
 const sheet = document.querySelector('#sheet')
@@ -28,7 +30,8 @@ const other = () => lang === 'ms' ? 'id' : 'ms'
 const number = n => String(n).padStart(2, '0')
 const plural = (count, one, more = one + 's') => count + ' ' + (count === 1 ? one : more)
 const replyCount = n => plural(n, 'reply', 'replies')
-const nav = [['today', 'home', 'Today'], ['lessons', 'lesson', 'Lessons'], ['phrases', 'phrases', 'Phrases'], ['progress', 'progress', 'Progress']]
+const nav = [['today', 'home', 'Today'], ['lessons', 'lesson', 'Lessons'], ['words','cards','Words'],
+  ['phrases', 'phrases', 'Phrases'], ['progress', 'progress', 'Progress']]
 
 function save(profile = data) {
   // Protect damaged data until a deliberate restore. Retry transient write failures.
@@ -171,6 +174,7 @@ function today() {
     </section>
     <div class="side">
       ${reviewButton()}
+      <a class="word-link" href="#words">${icon('cards',23)}<span class="stretch">Words &amp; sentences</span>${icon('next',18)}</a>
       <div class="row section-title"><h2>${upcoming.length ? 'Up next' : 'More practice'}</h2><a href="#lessons">All lessons ${icon('next',16)}</a></div>
       <div class="list">${more.slice(0,3).map(lessonRow).join('')}</div>
       <button class="guide-link" data-action="guide">${icon('tip',20)} How to practise ${icon('next',16)}</button>
@@ -191,6 +195,7 @@ function lessonMenu(scene) {
     <div class="choices">${active ? `<button data-action="start" data-id="${scene.id}" class="primary">Resume conversation ${icon('arrow')}</button>` : ''}
     <button data-action="learn" data-id="${scene.id}" class="${active ? 'secondary' : 'primary'}">${active ? 'Restart' : 'Listen & repeat'} ${icon('sound')}</button>
     <button data-action="talk" data-id="${scene.id}" class="secondary">${active ? 'Restart speaking round' : 'Speak from memory'} ${icon('mic')}</button></div>
+    <button class="guide-link" data-action="scene-words" data-id="${scene.id}">Words &amp; sentences ${icon('next',16)}</button>
     <button class="guide-link" data-action="scene-phrases" data-id="${scene.id}">View all phrases ${icon('next',16)}</button>`)
 }
 
@@ -261,6 +266,9 @@ function activity() {
       const counts = []
       if (stats.guided) counts.push(plural(stats.guided, 'guided step'))
       if (stats.got || stats.again) counts.push(stats.got + ' got it', stats.again + ' again')
+      if (stats.wordGot || stats.wordAgain) counts.push(`${stats.wordGot || 0} of ${(stats.wordGot || 0) + (stats.wordAgain || 0)} words recalled`)
+      if (stats.built) counts.push(plural(stats.built,'sentence') + ' built')
+      if (stats.buildAgain) counts.push(plural(stats.buildAgain,'sentence retry','sentence retries'))
       if (stats.plays) counts.push(plural(stats.plays, 'audio play'))
       return `<div class="activity-row"><b>${scenes[scene].title}</b><small>${counts.join(' · ')}</small></div>`
     }).join('')
@@ -406,21 +414,27 @@ function draw(scroll = true) {
   const route = location.hash.slice(1).split('/')
   page = route[0]
   id = route[1]
-  if (!nav.some(([key]) => key === page) && !['practice','result'].includes(page)) page = 'today'
+  if (!nav.some(([key]) => key === page) && !['practice','result','flash','build'].includes(page)) page = 'today'
+  if (page === 'flash' && !wordContext(track,lang).deck) page = 'words'
+  if (page === 'build' && !wordContext(track,lang).draft) page = 'words'
   const session = Object.hasOwn(track.sessions, id) && track.sessions[id]
   const result = id === 'review' ? track.reviewResult : Object.hasOwn(track.finished, id) && track.finished[id]
   if ((page === 'practice' && !session) || (page === 'result' && !result)) page = 'today'
-  const focused = page === 'practice' || page === 'result'
-  const view = { today, lessons, phrases, progress, practice: () => practice(session), result: () => resultView(result) }
+  const focused = ['practice','result','flash','build'].includes(page)
+  const view = { today, lessons, phrases, progress, practice: () => practice(session), result: () => resultView(result),
+    words: () => wordsHome(track,lang), flash: () => flash(track,lang), build: () => builder(track,lang) }
   root.innerHTML = `${focused ? '' : header()}<main class="${page}" tabindex="-1">
-    ${saveError ? '<p role="alert">' + saveError + '</p>' : ''}${view[page]()}</main>`
+    ${saveError ? '<p role="alert">' + saveError + '</p>' : ''}${view[page]()}
+    ${['flash','build'].includes(page) && data.savedAt && !saveError ?
+      '<small class="saved-state">' + icon('check',16) + ' Saved on this device</small>' : ''}</main>`
   if (page === 'practice') {
     const transcript = root.querySelector('.cue details')
     if (transcript && session.transcript) transcript.open = true
   }
   if (page === 'phrases') root.querySelector('input').value = query
-  if (page === 'today' || page === 'progress' || page === 'lessons') {
-    const next = Math.min(...Object.values(track.history).map(c => c.due).filter(t => t > Date.now()))
+  if (['today','progress','lessons','words'].includes(page)) {
+    const reviews = page === 'words' ? track.wordStudy.reviews : track.history
+    const next = Math.min(...Object.values(reviews).map(c => c.due).filter(t => t > Date.now()))
     if (Number.isFinite(next)) refreshTimer = setTimeout(() => draw(false), Math.min(next - Date.now() + 100, 2e9))
   }
   if (scroll) {
@@ -474,6 +488,93 @@ function refreshPhrases() {
   document.querySelector('#results').innerHTML = phraseList()
 }
 
+function selectTopic(scene) {
+  wordContext(track,lang).study.topic = scene
+  delete data.resume
+  save()
+  go('words')
+}
+
+function showDrill(target) {
+  data.resume = target === 'words' ? undefined : target
+  save()
+  if (target !== page) go(target, page === 'flash' || page === 'build')
+  else draw()
+}
+
+root.addEventListener('click', async event => {
+  const button = event.target.closest('[data-drill]')
+  if (!button) return
+  const { drill, text, speed, index } = button.dataset
+  const { study, id: scene, topic, pack, deck, draft } = wordContext(track,lang)
+  if (drill === 'sound') {
+    const current = track
+    if (await listen(button,'words-' + lang,text,Number(speed)) && current === track) {
+      logPractice(track,scene,'plays')
+      save()
+    }
+    return
+  }
+  silence()
+  switch (drill) {
+    case 'cards':
+    case 'due': {
+      if (!deck || deck.at === deck.order.length) {
+        const words = drill === 'due' ? dueWords(study,pack) : Object.keys(pack.words)
+        if (!words.length) return draw()
+        beginDeck(topic,words)
+      }
+      return showDrill('flash')
+    }
+    case 'reverse': deck.reverse = !deck.reverse; deck.flipped = false; break
+    case 'flip': deck.flipped = true; break
+    case 'again':
+    case 'known':
+      rateWord(track,lang,drill === 'known')
+      return showDrill('flash')
+    case 'sentences':
+    case 'use':
+    case 'next': {
+      const sentences = pack.sentences
+      const pending = nextSentence(topic,pack)
+      if (drill === 'next' && pending === -1) {
+        notify('All sentences built. Pick another topic or practise again.')
+        return showDrill('words')
+      }
+      let target = topic.current
+      if (drill === 'use') {
+        target = nextSentence(topic,pack,text)
+        if (target < 0) target = sentences.findIndex(s => splitWords(s.text).includes(text))
+      } else if (pending === -1) {
+        topic.drafts = {}
+        target = 0
+      } else if (drill === 'next' || draft?.status === 'solved') {
+        target = pending
+      }
+      if (topic.drafts[target]?.status === 'solved') delete topic.drafts[target]
+      prepareSentence(topic,pack,target)
+      return showDrill('build')
+    }
+    case 'add':
+    case 'remove':
+    case 'clear': editSentence(draft,drill,Number(index)); break
+    case 'check': checkSentence(track,lang); break
+    case 'meanings': draft.meanings = !draft.meanings; break
+    case 'hint': draft.hint = !draft.hint; break
+    case 'show': draft.status = 'shown'; break
+    case 'retry':
+      delete topic.drafts[topic.current]
+      prepareSentence(topic,pack,topic.current)
+      return showDrill('build')
+  }
+  data.resume = page
+  save()
+  draw(false)
+  if (drill === 'flip' || drill === 'check' || drill === 'show') {
+    root.querySelector('.translation, .reply, .correction')?.scrollIntoView({block:'nearest'})
+  }
+})
+
 document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]')
   if (!button) return
@@ -491,6 +592,7 @@ document.addEventListener('click', async event => {
       go(page)
       break
     case 'lesson': lessonMenu(scenes[target]); break
+    case 'scene-words': selectTopic(target); break
     case 'start': case 'learn': case 'talk': case 'listen': launch(target, action); break
     case 'advance': case 'got': case 'miss': nextTurn(action === 'got'); break
     case 'reveal':
@@ -585,7 +687,8 @@ root.addEventListener('input', event => {
   }
 })
 root.addEventListener('change', event => {
-  if (event.target.matches('select')) {
+  if (event.target.id === 'topic') selectTopic(event.target.value)
+  if (event.target.matches('.filters select')) {
     filter = event.target.value
     refreshPhrases()
   }
@@ -601,7 +704,7 @@ window.addEventListener('hashchange', () => {
   if (sheet.open) sheet.close()
   clearTurn()
   draw()
-  const resume = page === 'practice' ? id : undefined
+  const resume = page === 'practice' ? id : ['flash','build'].includes(page) ? page : undefined
   if (data.resume !== resume) {
     data.resume = resume
     save()
@@ -633,12 +736,15 @@ document.addEventListener('visibilitychange', () => {
     silence()
     clearRecording()
     updateMic()
-  } else if (['today','progress','lessons'].includes(page)) draw(false)
+  } else if (['today','progress','lessons','words'].includes(page)) draw(false)
 })
 window.addEventListener('beforeinstallprompt', event => { installation = event })
 window.addEventListener('appinstalled', () => { installation = null })
 loadBank(lang)
-if (!location.hash && data.resume) history.replaceState(null, '', '#practice/' + data.resume)
+if (!location.hash && data.resume) {
+  const target = ['flash','build'].includes(data.resume) ? data.resume : 'practice/' + data.resume
+  history.replaceState(null, '', '#' + target)
+}
 draw()
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
